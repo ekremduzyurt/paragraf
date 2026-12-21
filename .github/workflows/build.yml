@@ -1,4 +1,7 @@
 name: IPA derle
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 on:
   workflow_dispatch:
   push:
@@ -24,4 +27,3 @@ jobs:
         with:
           name: PARAGRAF-ipa
           path: PARAGRAF.ipa
-
