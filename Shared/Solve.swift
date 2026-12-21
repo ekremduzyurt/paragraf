@@ -269,6 +269,10 @@ struct SolveView: View {
             } else {
                 (Text(num).bold() + Text(q.stem)).font(.system(size: CGFloat(fontSize), design: Paper.design))
             }
+            if !gated, let f = live.figure, let img = UIImage(contentsOfFile: Figures.file(f).path) {
+                Image(uiImage: img).resizable().scaledToFit().frame(maxWidth: 520, maxHeight: 360)
+                    .background(Color.white).cornerRadius(8).frame(maxWidth: .infinity)
+            }
             VStack(spacing: 0) {
                 ForEach(gated ? [] : Array(q.options.indices), id: \.self) { i in
                     Button { pick(q, i) } label: {
@@ -438,4 +442,3 @@ struct SolveView: View {
         counter += 1
     }
 }
-

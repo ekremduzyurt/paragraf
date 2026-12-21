@@ -13,4 +13,3 @@ enum AppConfig {
     static let subject = "Türkçe paragraf"
     static let stemRule = "- Paragraf sorusunda \"passage\" paragrafın kendisi, \"stem\" soru kökü (örn \"Bu parçanın ana fikri hangisidir?\") olsun. Boşluk doldurma, cümle sıralama ve I-II-III yargılı sorularda tüm metni (yargılar dahil) \"passage\"a, soru cümlesini \"stem\"e yaz.\n- Sözel mantık (ortak bilgi metni ve ona bağlı 3-4 soru) sorularını \"Sözel Mantık\" konusuna ve aynı group değerine ver."
 }
-

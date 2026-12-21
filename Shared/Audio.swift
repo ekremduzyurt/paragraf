@@ -87,4 +87,3 @@ struct FocusSound: ViewModifier {
             .onChange(of: music) { AudioHub.shared.play($0) }
     }
 }
-

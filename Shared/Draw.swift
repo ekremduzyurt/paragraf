@@ -147,4 +147,3 @@ final class ScribbleView: UIView, UIGestureRecognizerDelegate {
         ink.path = path.cgPath
     }
 }
-

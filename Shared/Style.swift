@@ -6,4 +6,3 @@ enum Paper {
     static let card = Color(red: 0.91, green: 0.875, blue: 0.79)
     static let design = Font.Design.serif
 }
-

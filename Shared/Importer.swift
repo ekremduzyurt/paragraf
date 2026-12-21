@@ -10,6 +10,7 @@ struct ImportJob: Codable {
     var next = 0
     var nextKey = 0
     var keys: [String: String] = [:]
+    var pdf: String? = nil
 }
 
 struct Flex: Decodable {
@@ -31,6 +32,7 @@ struct RawQ: Decodable {
     var options: [String]?
     var answer: Flex?
     var topic: String?
+    var figure: [Double]?
 }
 
 extension String {
@@ -118,14 +120,25 @@ final class Importer: ObservableObject {
         guard let pages = try? Self.pages(of: url) else { status = "Dosya okunamadı"; return }
         var q: [String] = [], k: [String] = []
         var empty = 0
-        for p in pages {
+        // Matematik PDF'leri sayfa görüntüsü olarak taranır: şekiller ve formüller korunur.
+        var pdf: String? = nil
+        if AppConfig.id == "matematik" && url.pathExtension.lowercased() == "pdf" {
+            let n = UUID().uuidString + ".pdf"
+            if (try? FileManager.default.copyItem(at: url, to: Figures.file(n))) != nil { pdf = n }
+        }
+        for (i, p) in pages.enumerated() {
+            if pdf != nil {
+                if p.count(of: #"\b\d{1,3}\s*[-–.:)]?\s*[A-E]\b"#) >= 8 && p.count(of: #"[A-E]\s*\)"#) < 2 { k.append(p) }
+                else { q.append(String(i)) }
+                continue
+            }
             if p.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { empty += 1; continue }
             let opts = p.count(of: #"(?m)^\s*\(?[A-E]\s*[\)\.]"#)
             let keyish = p.count(of: #"\b\d{1,3}\s*[-–.:)]?\s*[A-E]\b"#)
             if opts >= 2 { q.append(p) } else if keyish >= 8 { k.append(p) }
         }
         let name = Self.cleanName(url.deletingPathExtension().lastPathComponent)
-        let new = ImportJob(book: name, chunks: Self.chunk(q), keyChunks: Self.chunk(k))
+        let new = ImportJob(book: name, chunks: pdf == nil ? Self.chunk(q) : q, keyChunks: Self.chunk(k), pdf: pdf)
         if job != nil { queue.append(new); save(); status = "\(name) sıraya alındı (\(queue.count) dosya bekliyor)"; return }
         job = new
         save()
@@ -180,25 +193,31 @@ final class Importer: ObservableObject {
             if models.isEmpty {
                 do {
                     models = try await Gemini.models(key: key); mi = 0
-                    if models.isEmpty { status = "Bu anahtarda Gemini 3.8 / 3.7 Flash yok"; return }
+                    if models.isEmpty { status = "Bu anahtarda kullanılabilir Gemini modeli yok"; return }
                 } catch { await wait(60, "Modeller alınamadı (internet veya anahtar)") }
                 continue
             }
             let isKey = j.next >= j.chunks.count
             let text = isKey ? j.keyChunks[j.nextKey] : j.chunks[j.next]
+            let page = isKey || j.pdf == nil ? nil : Figures.render(j.pdf!, Int(text) ?? 0)
             status = "Taranıyor (\(models[mi])) · \(j.book) · \(isKey ? "cevap anahtarı" : "sorular")"
             do {
-                let out = try await Gemini.generate(model: models[mi], key: key, prompt: isKey ? Self.keyPrompt(text) : Self.qPrompt(text))
+                let out = try await Gemini.generate(model: models[mi], key: key, prompt: isKey ? Self.keyPrompt(text) : Self.qPrompt(page == nil ? text : Self.imageNote),
+                                                    image: page?.jpegData(compressionQuality: 0.8))
                 if Task.isCancelled { break }
                 if (try? JSONDecoder().decode([RawQ].self, from: Self.json(out))) == nil && fails < 2 {
                     fails += 1; continue
                 }
-                if isKey { absorbKeys(out); job?.nextKey += 1 } else { addQuestions(out, book: j.book); applyKeys(); job?.next += 1 }
+                if isKey { absorbKeys(out); job?.nextKey += 1 } else { addQuestions(out, book: j.book, page: page); applyKeys(); job?.next += 1 }
                 fails = 0; rounds = 0
                 save(); update()
                 try? await Task.sleep(nanoseconds: 6_000_000_000)
-            } catch let e as GeminiError where e.rate || e.code == 404 {
-                if e.code == 404 { models.remove(at: mi); mi = 0; continue }
+            } catch let e as GeminiError where e.rate || e.code == 404 || e.code == 400 {
+                if !e.rate {
+                    models.remove(at: mi); mi = 0
+                    if models.isEmpty { await wait(300, "Kullanılabilir model yok") }
+                    continue
+                }
                 if mi + 1 < models.count { mi += 1; continue }
                 mi = 0; rounds += 1
                 await wait(rounds <= 3 ? 65 : 900, "Limit doldu")
@@ -226,6 +245,7 @@ final class Importer: ObservableObject {
         let pend = all.filter { $0.answer == nil }.count
         let unk = all.filter { $0.topic == "Belirsiz" }.count
         status = "Bitti: \(all.count) soru · \(pend) cevapsız · \(unk) belirsiz konu (Kaynaklar'dan düzelt)"
+        if let f = job?.pdf { try? FileManager.default.removeItem(at: Figures.file(f)) }
         job = nil; progress = 1
         try? FileManager.default.removeItem(at: jobURL)
         if !queue.isEmpty { job = queue.removeFirst(); progress = 0 }
@@ -252,12 +272,13 @@ final class Importer: ObservableObject {
             .replacingOccurrences(of: "0+(\\d)", with: "$1", options: .regularExpression)
     }
 
-    @MainActor private func addQuestions(_ out: String, book: String) {
+    @MainActor private func addQuestions(_ out: String, book: String, page: UIImage?) {
         guard let st = store, let items = try? JSONDecoder().decode([RawQ].self, from: Self.json(out)) else { return }
-        var existing = Set(st.db.questions.map { Self.sig($0.stem, $0.options) })
+        var existing = Set(st.db.questions.map { Self.sig($0.stem, $0.options) + ($0.figure == nil ? "" : "#\($0.test ?? "")\($0.no ?? 0)") })
         for r in items {
             guard let stem = r.stem, let opts = r.options, opts.count >= 4, opts.count <= 5, !stem.isEmpty else { continue }
-            let sig = Self.sig(stem, opts)
+            let hasFig = page != nil && r.figure?.count == 4
+            let sig = Self.sig(stem, opts) + (hasFig ? "#\(r.test?.s ?? "")\(Int(r.no?.s ?? "") ?? 0)" : "")
             let ans = Self.idx(r.answer?.s)
             if existing.contains(sig) {   // aynı soru ikinci kez gelirse kopya eklenmez, cevap boşsa doldurulur
                 if let a = ans, a < opts.count,
@@ -270,11 +291,13 @@ final class Importer: ObservableObject {
             let topic = AppConfig.scanTopics.contains(r.topic ?? "") ? r.topic! : "Belirsiz"
             let g = (r.group?.s ?? "").isEmpty ? nil : "\(book)|\(r.group!.s)"
             let p = (r.passage ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let qid = stableHash(book + sig)
+            let fig = hasFig ? Figures.crop(page!, r.figure!, name: qid) : nil
             st.db.questions.append(Question(
-                id: stableHash(book + sig), source: book, topic: topic, group: g,
+                id: qid, source: book, topic: topic, group: g,
                 passage: p.isEmpty ? nil : p, stem: stem, options: opts,
                 answer: (ans != nil && ans! < opts.count) ? ans : nil,
-                test: r.test?.s, no: Int(r.no?.s ?? "")))
+                test: r.test?.s, no: Int(r.no?.s ?? ""), figure: fig))
         }
         st.save()
     }
@@ -301,6 +324,11 @@ final class Importer: ObservableObject {
     }
 
     // MARK: Gemini komutları
+    static let imageNote = """
+    Metin yerine ekteki sayfa görüntüsünü oku. Matematik ifadelerini düz metin ve Unicode ile (√, ², π, kesir için a/b) yaz.
+    Sorunun şekli, grafiği veya tablosu varsa o soruya "figure": [ymin, xmin, ymax, xmax] ekle (sayfaya göre 0-1000). Kutu yalnızca şekli, üzerindeki tüm yazılarla birlikte kapsasın. Şekil yoksa "figure": null.
+    Sayfada soru yoksa [] döndür.
+    """
     static func qPrompt(_ text: String) -> String {
         """
         Sen bir \(AppConfig.examName) \(AppConfig.subject) sorusu ayıklama asistanısın. Aşağıdaki metindeki sınav sorularını OLDUĞU GİBİ çıkar. Soruyu çözme, cevabı tahmin etme.
@@ -328,4 +356,3 @@ final class Importer: ObservableObject {
         """
     }
 }
-

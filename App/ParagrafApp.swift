@@ -6,4 +6,3 @@ struct ParagrafApp: App {
         WindowGroup { RootView() }
     }
 }
-

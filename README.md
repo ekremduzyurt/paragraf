@@ -7,4 +7,3 @@
 
 Derleme hatası olursa Actions sayfasındaki kırmızı adımın günlüğünü kopyalayıp gönder, düzeltirim.
 
-

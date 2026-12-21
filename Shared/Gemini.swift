@@ -34,18 +34,25 @@ enum Gemini {
         guard (resp as? HTTPURLResponse)?.statusCode == 200 else { throw GeminiError(msg: "Anahtar geçersiz veya erişim yok") }
         let j = try JSONSerialization.jsonObject(with: d) as? [String: Any]
         let arr = j?["models"] as? [[String: Any]] ?? []
-        let have = Set(arr.compactMap { ($0["name"] as? String)?.replacingOccurrences(of: "models/", with: "") })
-        return ["gemini-3.8-flash", "gemini-3.7-flash"].filter { have.contains($0) }
+        let skip = ["tts", "image", "live", "audio", "embedding", "robotics", "computer", "gemma"]
+        let names = arr.filter { ($0["supportedGenerationMethods"] as? [String])?.contains("generateContent") == true }
+            .compactMap { ($0["name"] as? String)?.replacingOccurrences(of: "models/", with: "") }
+            .filter { n in n.hasPrefix("gemini-") && !skip.contains { n.contains($0) } }
+        func version(_ n: String) -> Double { Double(n.split(separator: "-").dropFirst().first ?? "") ?? 0 }
+        func rank(_ n: String) -> Int { n.contains("lite") ? 2 : (n.contains("flash") ? 0 : 1) }
+        return names.sorted { version($0) != version($1) ? version($0) > version($1) : rank($0) < rank($1) }
     }
 
-    static func generate(model: String, key: String, prompt: String) async throws -> String {
+    static func generate(model: String, key: String, prompt: String, image: Data? = nil) async throws -> String {
         guard let url = URL(string: "\(base)/models/\(model):generateContent?key=\(key)") else { throw GeminiError(msg: "Adres hatası") }
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.timeoutInterval = 240
+        var parts0: [[String: Any]] = [["text": prompt]]
+        if let img = image { parts0.append(["inline_data": ["mime_type": "image/jpeg", "data": img.base64EncodedString()]]) }
         let body: [String: Any] = [
-            "contents": [["parts": [["text": prompt]]]],
+            "contents": [["parts": parts0]],
             "generationConfig": ["temperature": 0, "responseMimeType": "application/json"]
         ]
         req.httpBody = try JSONSerialization.data(withJSONObject: body)
@@ -59,4 +66,3 @@ enum Gemini {
         return parts?.first?["text"] as? String ?? ""
     }
 }
-
