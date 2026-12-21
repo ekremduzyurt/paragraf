@@ -1,0 +1,27 @@
+name: IPA derle
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: XcodeGen kur
+        run: brew install xcodegen
+      - name: Proje olustur
+        run: xcodegen generate
+      - name: Derle (imzasiz)
+        run: |
+          xcodebuild -project PARAGRAF.xcodeproj -scheme PARAGRAF -configuration Release -sdk iphoneos -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build
+      - name: IPA paketle
+        run: |
+          mkdir Payload
+          cp -R build/Build/Products/Release-iphoneos/PARAGRAF.app Payload/
+          zip -r PARAGRAF.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PARAGRAF-ipa
+          path: PARAGRAF.ipa
+
